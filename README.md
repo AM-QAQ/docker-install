@@ -18,7 +18,13 @@
 
 ## Windows 安装
 
-### 第 1 步：安装 WSL 2
+### 第 1 步：开启「虚拟机平台」与「WSL」功能
+
+按 `Win` 键搜索并打开 **启用或关闭 Windows 功能**，勾选 **适用于 Linux 的 Windows 子系统** 和 **虚拟机平台**，点击 **确定** 后重启电脑（可在任务管理器 → 性能 → CPU 确认「虚拟化：已启用」）。
+
+![Windows：启用或关闭 Windows 功能，勾选 WSL 与虚拟机平台](assets/win-step1-features.png)
+
+### 第 2 步：安装 WSL 2
 
 以**管理员身份**打开 PowerShell，运行以下命令，完成后**重启电脑**：
 
@@ -26,24 +32,25 @@
 wsl --install
 ```
 
-![Windows：管理员 PowerShell 运行 wsl --install](assets/win-step1-wsl.png)
+![Windows：管理员 PowerShell 运行 wsl --install](assets/win-step2-wsl.png)
 
-### 第 2 步：安装 Docker Desktop
+### 第 3 步：下载并运行安装包
 
-双击运行下载的 `Docker Desktop Installer.exe`，保持勾选 **Use WSL 2 instead of Hyper-V**，点击 **Ok**，安装完成后重启。
+从上方下载表格下载对应架构的安装包，双击运行，保持勾选 **Use WSL 2 instead of Hyper-V**，点击 **Ok** 完成安装。
 
-![Windows：Docker Desktop 安装程序配置界面](assets/win-step2-installer.png)
+![Windows：Docker Desktop 安装程序配置界面](assets/win-step3-installer.png)
 
-### 第 3 步：启动并验证
+### 第 4 步：启动并验证
 
-打开 **Docker Desktop**，等待左下角变为绿色运行状态，然后在 PowerShell 中运行：
+打开 **Docker Desktop**，等待左下角状态变绿后，打开 PowerShell 运行：
 
 ```powershell
 docker --version
+docker compose version
 docker run hello-world
 ```
 
-![Windows：PowerShell 验证 Docker 安装](assets/win-step3-verify.png)
+![Windows：PowerShell 验证 Docker 安装](assets/win-step4-verify.png)
 
 ---
 

@@ -1,0 +1,172 @@
+name: 同步 Docker 官方安装包
+
+on:
+  schedule:
+    # 每周一 02:00 UTC = 北京时间 10:00
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '即使该版本的 Release 已存在，也重新下载并覆盖上传'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-docker-packages
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FORCE: ${{ inputs.force || false }}
+    steps:
+      - name: 检查官方下载地址是否可用
+        run: |
+          set -euo pipefail
+          check() {
+            local url="$1" code
+            code="$(curl -sIL -o /dev/null -w '%{http_code}' --retry 3 --max-time 60 "$url")"
+            if [ "$code" != "200" ]; then
+              echo "::error::官方地址不可用 ($code): $url"
+              exit 1
+            fi
+            echo "OK  $code  $url"
+          }
+          check 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe'
+          check 'https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe'
+          check 'https://desktop.docker.com/mac/main/arm64/Docker.dmg'
+          check 'https://desktop.docker.com/mac/main/amd64/Docker.dmg'
+          check 'https://download.docker.com/linux/static/stable/x86_64/'
+          check 'https://download.docker.com/linux/static/stable/aarch64/'
+          check 'https://get.docker.com'
+
+      - name: 识别最新版本号
+        id: ver
+        run: |
+          set -euo pipefail
+          # Docker Desktop：从官方发行说明页面读取最新版本号
+          desktop="$(curl -fsSL --retry 3 https://docs.docker.com/desktop/release-notes/ \
+            | grep -oE '<h2[^>]*id=[0-9]+><a[^>]*>[0-9]+\.[0-9]+\.[0-9]+' \
+            | grep -oE '[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
+          if [ -z "$desktop" ]; then
+            desktop="date-$(date -u +%Y%m%d)"
+            echo "::warning::未能识别 Docker Desktop 版本，改用日期标记 $desktop"
+          fi
+
+          # Docker Engine 静态包：从官方目录列表中找出最新的 docker-x.y.z.tgz
+          latest_static() {
+            curl -fsSL --retry 3 "https://download.docker.com/linux/static/stable/$1/" \
+              | grep -oE 'href="docker-[0-9]+\.[0-9]+\.[0-9]+\.tgz"' \
+              | sed -E 's/href="(.*)"/\1/' \
+              | sort -V | tail -n1
+          }
+          x86="$(latest_static x86_64)"
+          arm="$(latest_static aarch64)"
+          if [ -z "$x86" ] || [ -z "$arm" ]; then
+            echo "::error::未能在官方目录中找到 docker-*.tgz"
+            exit 1
+          fi
+          engine="${x86#docker-}"; engine="${engine%.tgz}"
+          arm_engine="${arm#docker-}"; arm_engine="${arm_engine%.tgz}"
+          if [ "$engine" != "$arm_engine" ]; then
+            echo "::warning::x86_64 ($engine) 与 aarch64 ($arm_engine) 最新版本不一致，各自使用最新版"
+          fi
+
+          tag="desktop-${desktop}-engine-${engine}"
+          {
+            echo "desktop=$desktop"
+            echo "engine=$engine"
+            echo "x86_file=$x86"
+            echo "arm_file=$arm"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+          echo "Desktop=$desktop  Engine x86_64=$x86  aarch64=$arm  tag=$tag"
+
+      - name: 若该版本已同步则跳过
+        id: gate
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "$FORCE" = "true" ]; then
+              echo "Release $TAG 已存在，force=true，将覆盖已有文件"
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "skip=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "Release $TAG 已存在，本次跳过"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 下载官方安装包
+        if: steps.gate.outputs.skip != 'true'
+        env:
+          X86_FILE: ${{ steps.ver.outputs.x86_file }}
+          ARM_FILE: ${{ steps.ver.outputs.arm_file }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          dl() { curl -fL --retry 3 --retry-delay 5 -o "dist/$2" "$1"; }
+          dl 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe' 'docker-desktop-windows-x86_64-installer.exe'
+          dl 'https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe'  'docker-desktop-windows-arm64-installer.exe'
+          dl 'https://desktop.docker.com/mac/main/arm64/Docker.dmg' 'docker-desktop-macos-apple-silicon.dmg'
+          dl 'https://desktop.docker.com/mac/main/amd64/Docker.dmg' 'docker-desktop-macos-intel.dmg'
+          dl "https://download.docker.com/linux/static/stable/x86_64/$X86_FILE"  "linux-x86_64-$X86_FILE"
+          dl "https://download.docker.com/linux/static/stable/aarch64/$ARM_FILE" "linux-aarch64-$ARM_FILE"
+          dl 'https://get.docker.com' 'get-docker.sh'
+          cd dist
+          sha256sum -- * > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: 发布到 GitHub Releases
+        if: steps.gate.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          DESKTOP: ${{ steps.ver.outputs.desktop }}
+          ENGINE: ${{ steps.ver.outputs.engine }}
+          X86_FILE: ${{ steps.ver.outputs.x86_file }}
+          ARM_FILE: ${{ steps.ver.outputs.arm_file }}
+          EXISTS: ${{ steps.gate.outputs.exists }}
+        run: |
+          set -euo pipefail
+          notes="release-notes.md"
+          {
+            echo "## Docker 官方安装包镜像"
+            echo
+            echo "- Docker Desktop：**${DESKTOP}**（Windows / macOS）"
+            echo "- Docker Engine 静态包：**${ENGINE}**（Linux）"
+            echo "- 同步时间：$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')（北京时间）"
+            echo
+            echo "| 系统 | 架构 | 文件 |"
+            echo "| --- | --- | --- |"
+            echo "| Windows | x86_64 | docker-desktop-windows-x86_64-installer.exe |"
+            echo "| Windows | ARM64 | docker-desktop-windows-arm64-installer.exe |"
+            echo "| macOS | Apple Silicon | docker-desktop-macos-apple-silicon.dmg |"
+            echo "| macOS | Intel | docker-desktop-macos-intel.dmg |"
+            echo "| Linux | x86_64 | linux-x86_64-${X86_FILE} |"
+            echo "| Linux | ARM64 (aarch64) | linux-aarch64-${ARM_FILE} |"
+            echo "| Linux | 通用 | get-docker.sh（官方一键安装脚本） |"
+            echo
+            echo "所有文件均由 GitHub Actions 从 Docker 官方地址自动下载，SHA-256 校验值见 **SHA256SUMS.txt**。"
+            echo "安装步骤请阅读仓库 README。"
+          } > "$notes"
+
+          if [ "$EXISTS" = "true" ]; then
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes" --latest
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+              --title "Docker Desktop ${DESKTOP} / Engine ${ENGINE}" \
+              --notes-file "$notes" --latest
+          fi

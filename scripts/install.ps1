@@ -1,18 +1,8 @@
 ﻿& {
-    # Docker Desktop 一键安装脚本（Windows，需以管理员身份运行 PowerShell），全程无需交互，支持 irm | iex 远程执行。
-    #
-    # 用法（管理员 PowerShell）：
-    #   irm <脚本地址> | iex
-    #   传入环境变量：$env:REGISTRY_MIRRORS = 'https://mirror.example.com'; irm <脚本地址> | iex
-    #
-    # 可选环境变量：
-    #   REGISTRY_MIRRORS   镜像加速地址，多个用英文逗号分隔；设为 none 则不写入 registry-mirrors
-
+    # Docker Desktop 首次安装。首次启动时请自行阅读许可协议。
+    $ProgressPreference = 'SilentlyContinue'
     $ErrorActionPreference = 'Stop'
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-
-    $DefaultRegistryMirrors = 'https://docker.m.daocloud.io,https://docker.1ms.run'
-    $RegistryMirrors = if ($env:REGISTRY_MIRRORS) { $env:REGISTRY_MIRRORS } else { $DefaultRegistryMirrors }
 
     function Write-Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 
@@ -23,6 +13,12 @@
         throw '请以管理员身份运行 PowerShell 后再执行本脚本。'
     }
 
+    if ((Get-Command docker -ErrorAction SilentlyContinue) -or
+        (Test-Path "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe") -or
+        (Test-Path "$env:LOCALAPPDATA\Programs\DockerDesktop\Docker Desktop.exe")) {
+        Write-Step '已检测到 Docker，未更改已有安装。请打开 Docker Desktop 后按教程验证。'
+        return
+    }
     $rebootNeeded = $false
 
     # 1. 启用 WSL 与虚拟机平台
@@ -37,16 +33,17 @@
     }
 
     # 2. 安装 / 更新 WSL 2
-    Write-Step '设置 WSL 默认版本为 2'
-    try {
-        & wsl.exe --set-default-version 2 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "wsl exit $LASTEXITCODE" }
-    } catch {
-        Write-Step '未检测到可用的 WSL，正在安装 WSL 2'
+    Write-Step '安装或更新 WSL 2'
+    & wsl.exe --version *> $null
+    if ($LASTEXITCODE -ne 0) {
         & wsl.exe --install --no-distribution
+        if ($LASTEXITCODE -notin 0,3010) { throw 'WSL 安装未完成，请重启电脑后按手动安装第 2 步操作。' }
         $rebootNeeded = $true
+    } else {
+        & wsl.exe --update
+        if ($LASTEXITCODE -notin 0,3010) { throw 'WSL 更新失败，请检查网络并重试 wsl --update。' }
+        if ($LASTEXITCODE -eq 3010) { $rebootNeeded = $true }
     }
-    try { & wsl.exe --update | Out-Null } catch { }
 
     # 3. 按架构下载 Docker Desktop 安装包
     $arch = $env:PROCESSOR_ARCHITECTURE
@@ -57,59 +54,20 @@
         default { throw "不支持的系统架构：$arch" }
     }
 
-    $installed = Test-Path (Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe')
-    if ($installed) {
-        Write-Step '检测到已安装 Docker Desktop，跳过下载安装'
-    } else {
-        $installer = Join-Path $env:TEMP "docker-desktop-windows-$fileArch-installer.exe"
-        $url = "https://desktop.docker.com/win/main/$dlArch/Docker%20Desktop%20Installer.exe"
-        Write-Step "下载 Docker Desktop 安装包（$fileArch）"
+    $installer = Join-Path $env:TEMP ("docker-$fileArch-" + [guid]::NewGuid() + '.exe')
+    $url = "https://desktop.docker.com/win/main/$dlArch/Docker%20Desktop%20Installer.exe"
+    Write-Step "正在下载 Docker Desktop（$fileArch），请稍候..."
+    try {
         Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
-
-        # 4. 静默安装
-        Write-Step '静默安装 Docker Desktop（WSL 2 后端）'
-        $p = Start-Process -FilePath $installer -ArgumentList 'install', '--quiet', '--accept-license', '--backend=wsl-2' -Wait -PassThru
-        if ($p.ExitCode -ne 0) {
-            throw "Docker Desktop 安装失败，退出码：$($p.ExitCode)"
+        if ((Get-AuthenticodeSignature -FilePath $installer).Status -ne 'Valid') {
+            throw '安装包签名验证失败，已停止。请检查网络或改用手动安装。'
         }
-        Remove-Item $installer -Force -ErrorAction SilentlyContinue
+        $p = Start-Process -FilePath $installer -ArgumentList 'install','--quiet','--backend=wsl-2' -Wait -PassThru
+        if ($p.ExitCode -notin 0,3010) { throw "安装失败，退出码 $($p.ExitCode)" }
+        if ($p.ExitCode -eq 3010) { $rebootNeeded = $true }
+    } finally {
+        Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
     }
-
-    # 5. 配置镜像加速
-    if ($RegistryMirrors -ne 'none') {
-        $mirrors = @($RegistryMirrors.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-        $dockerDir = Join-Path $env:USERPROFILE '.docker'
-        $daemonFile = Join-Path $dockerDir 'daemon.json'
-        New-Item -ItemType Directory -Path $dockerDir -Force | Out-Null
-
-        $config = [ordered]@{}
-        if (Test-Path $daemonFile) {
-            $backup = "$daemonFile.bak.$(Get-Date -Format 'yyyyMMddHHmmss')"
-            Copy-Item $daemonFile $backup -Force
-            Write-Step "已备份原有配置：$backup"
-            try {
-                $existing = Get-Content $daemonFile -Raw | ConvertFrom-Json
-                if ($existing) {
-                    foreach ($prop in $existing.PSObject.Properties) { $config[$prop.Name] = $prop.Value }
-                }
-            } catch {
-                Write-Warning "原有 $daemonFile 不是有效 JSON，将直接覆盖（原文件已备份）"
-                $config = [ordered]@{}
-            }
-        }
-        $config['registry-mirrors'] = $mirrors
-
-        $json = $config | ConvertTo-Json -Depth 10
-        [IO.File]::WriteAllText($daemonFile, $json, (New-Object Text.UTF8Encoding($false)))
-        Write-Step "已写入 $daemonFile"
-    }
-
-    # 6. 结果提示
-    Write-Host ''
-    if ($rebootNeeded) {
-        Write-Host '安装完成：需要重启电脑。重启后打开 Docker Desktop，首次登录界面可点击 Skip 跳过。' -ForegroundColor Yellow
-    } else {
-        Write-Host '安装完成：建议重启电脑后再打开 Docker Desktop，首次登录界面可点击 Skip 跳过。' -ForegroundColor Green
-    }
-    Write-Host '验证命令：docker --version ; docker compose version ; docker run hello-world'
+    if ($rebootNeeded) { Write-Step '请先重启电脑。' }
+    Write-Step '请打开 Docker Desktop，按提示完成设置。启动后新开 PowerShell，运行 docker run --rm hello-world 验证。'
 }

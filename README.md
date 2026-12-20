@@ -9,22 +9,22 @@
 以管理员身份打开 PowerShell：
 
 ```powershell
-irm https://raw.githubusercontent.com/<owner>/docker-install/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/AM-QAQ/docker-install/main/scripts/install.ps1 | iex
 ```
 
 ### macOS
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<owner>/docker-install/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/AM-QAQ/docker-install/main/scripts/install.sh | bash
 ```
 
 ### Linux
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<owner>/docker-install/main/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/AM-QAQ/docker-install/main/scripts/install.sh | sudo bash
 ```
 
-> 无需下载仓库，自动安装 Docker 并配置镜像源。`<owner>` 发布后替换为实际 GitHub 用户名。
+> 无需下载仓库，自动安装 Docker 并配置镜像源。
 
 ---
 

@@ -16,6 +16,25 @@
 
 ---
 
+## 一键安装（自动配置镜像源）
+
+Linux / macOS（在仓库目录执行；Linux 需要 `sudo`）：
+
+```bash
+sudo bash scripts/install.sh   # Linux
+bash scripts/install.sh        # macOS
+```
+
+Windows（以管理员身份打开 PowerShell，在仓库目录执行）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+```
+
+> 脚本自动完成安装并写入镜像加速配置，无需手动点击。
+
+---
+
 ## Windows 安装
 
 ### 第 1 步：开启「虚拟机平台」与「WSL」功能
@@ -50,6 +69,8 @@ docker compose version
 docker run hello-world
 ```
 
+首次打开可点击 **Skip** 跳过账号登录，不登录不影响使用。
+
 ![Windows：PowerShell 验证 Docker 安装](assets/win-step4-verify.png)
 
 ---
@@ -77,6 +98,8 @@ docker --version
 docker run hello-world
 ```
 
+首次打开可点击 **Skip** 跳过账号登录，不登录不影响使用。
+
 ![macOS：终端验证 Docker 安装](assets/mac-step3-verify.png)
 
 ---
@@ -88,7 +111,7 @@ docker run hello-world
 运行官方一键安装脚本（Ubuntu / Debian 也可改用官方 APT 源）：
 
 ```bash
-curl -fsSL https://get.docker.com | sudo sh
+curl -fsSL https://get.docker.com | sudo bash -s docker --mirror Aliyun
 ```
 
 离线环境可下载本仓库 Releases 的 `.tgz`，解压后复制到 `/usr/bin/`：
